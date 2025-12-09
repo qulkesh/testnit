@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Уровень в резервуаре</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0f172a;
+      color: #e5e7eb;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .card {
+      background: #020617;
+      border-radius: 16px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+      padding: 24px 28px;
+      max-width: 420px;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 8px;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: #9ca3af;
+      margin-bottom: 20px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 10px;
+    }
+    .label {
+      font-size: 14px;
+      color: #9ca3af;
+    }
+    .value {
+      font-size: 22px;
+      font-weight: 600;
+    }
+    .unit {
+      font-size: 14px;
+      color: #6b7280;
+      margin-left: 4px;
+    }
+    .status {
+      font-size: 12px;
+      color: #9ca3af;
+      margin-top: 6px;
+      min-height: 16px;
+    }
+    .status.error {
+      color: #f97373;
+    }
+    .status.ok {
+      color: #34d399;
+    }
+    .form {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid #111827;
+    }
+    .form-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    input[type="number"] {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #1f2937;
+      background: #020617;
+      color: #e5e7eb;
+      outline: none;
+      font-size: 14px;
+    }
+    input[type="number"]:focus {
+      border-color: #38bdf8;
+    }
+    button {
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+      background: #22c55e;
+      color: #022c22;
+      transition: transform 0.05s ease, box-shadow 0.05s ease, background 0.15s;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #16a34a;
+      box-shadow: 0 8px 16px rgba(22,163,74,0.25);
+      transform: translateY(-1px);
+    }
+    button:active {
+      transform: translateY(0);
+      box-shadow: none;
+    }
+    .small {
+      font-size: 12px;
+      color: #6b7280;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Tank Level</h1>
+    <div class="subtitle">Онлайн-мониторинг уровня и управление уставкой</div>
+
+    <div class="row">
+      <div class="label">Текущий уровень (PV)</div>
+      <div class="value">
+        <span id="pv-value">--</span>
+        <span class="unit" id="pv-unit">%</span>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="label">Уставка (SV)</div>
+      <div class="value">
+        <span id="sv-value">--</span>
+        <span class="unit" id="sv-unit">%</span>
+      </div>
+    </div>
+
+    <div id="conn-status" class="status"></div>
+
+    <div class="form">
+      <div class="form-row">
+        <input id="sv-input" type="number" step="0.1" min="0" max="100" placeholder="Новая уставка">
+        <button id="sv-btn">Записать</button>
+      </div>
+      <div class="small">
+        Диапазон задаётся в Node-RED / ПЛК. Здесь, например, 0–100 (% или см — по вашему проекту).
+      </div>
+      <div id="sv-status" class="status"></div>
+    </div>
+  </div>
+
+  <script>
+    // БАЗОВЫЙ URL Node-RED
+    // ЗАМЕНИТЕ на IP/порт вашего сервера
+    const BASE_URL = "http://127.0.0.1:1880";
+
+    const pvSpan = document.getElementById("pv-value");
+    const svSpan = document.getElementById("sv-value");
+    const connStatus = document.getElementById("conn-status");
+    const svInput = document.getElementById("sv-input");
+    const svBtn = document.getElementById("sv-btn");
+    const svStatus = document.getElementById("sv-status");
+
+    async function loadData() {
+      try {
+        const res = await fetch(BASE_URL + "/api/tank", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+
+        const pv = Number(data.pv_level ?? data.pv ?? 0);
+        const sv = Number(data.sv_level ?? data.sv ?? 0);
+
+        pvSpan.textContent = pv.toFixed(1);
+        svSpan.textContent = sv.toFixed(1);
+
+        connStatus.textContent = "Подключено";
+        connStatus.className = "status ok";
+      } catch (e) {
+        connStatus.textContent = "Нет связи с сервером";
+        connStatus.className = "status error";
+      }
+    }
+
+    async function sendSV() {
+      svStatus.textContent = "";
+      svStatus.className = "status";
+
+      let v = Number(svInput.value);
+      if (isNaN(v)) {
+        svStatus.textContent = "Введите число";
+        svStatus.className = "status error";
+        return;
+      }
+
+      try {
+        const res = await fetch(BASE_URL + "/api/tank/setpoint", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sv_level: v })
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        if (data && data.ok) {
+          svStatus.textContent = "Уставка записана";
+          svStatus.className = "status ok";
+          // сразу обновим SV локально
+          svSpan.textContent = v.toFixed(1);
+        } else {
+          svStatus.textContent = "Ошибка записи уставки";
+          svStatus.className = "status error";
+        }
+      } catch (e) {
+        svStatus.textContent = "Ошибка связи при записи";
+        svStatus.className = "status error";
+      }
+    }
+
+    svBtn.addEventListener("click", sendSV);
+
+    // Обновление каждые 1 секунду
+    loadData();
+    setInterval(loadData, 1000);
+  </script>
+</body>
+</html>
